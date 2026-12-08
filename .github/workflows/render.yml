@@ -1,0 +1,38 @@
+name: Verify Remotion render
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --global pnpm@9.15.9
+      - run: pnpm install --frozen-lockfile
+      - name: Render the composition
+        run: pnpm render --browser-executable="$(command -v google-chrome)" --concurrency=2
+      - name: Check the encoded video and audio
+        run: |
+          if ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffprobe -v error -show_streams -show_format -of json out/power-couple.mp4 > /tmp/streams.json
+          node --input-type=commonjs <<'JS'
+          const assert = require('node:assert/strict');
+          const {streams} = require('/tmp/streams.json');
+          const video = streams.find(stream => stream.codec_type === 'video');
+          const audio = streams.find(stream => stream.codec_type === 'audio');
+          assert.deepEqual([video.codec_name, video.width, video.height, video.avg_frame_rate, video.nb_frames],
+            ['h264', 720, 1280, '25/1', '65']);
+          assert.equal(audio.codec_name, 'aac');
+          assert.equal(audio.channels, 2);
+          console.log('Verified 65 H.264 frames, 720 × 1280, 25 fps, stereo AAC.');
+          JS
